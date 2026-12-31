@@ -288,32 +288,82 @@ async function submitForm(event) {
   }
 
   const submitBtn = $("#submit-anfrage");
+  if (submitBtn.disabled) return;
   submitBtn.disabled = true;
   submitBtn.textContent = "Wird gesendet …";
 
+  let redirecting = false;
   try {
-    // Versand über FormSubmit (funktioniert auf GitHub Pages und auf der Flinger-Vorschau).
+    // Versand per E-Mail über GForms. FormSubmit.co ist seit Ende Dezember 2026 nicht mehr erreichbar.
+    const recipient = "muekomuc@gmail.com";
+    const isLive = ["www.klimawerk.net", "klimawerk.net"].includes(location.hostname);
+    const protocol = isLive && location.protocol === "https:" ? "https:" : "http:";
+    const dataToSend = {
+      ...payload,
+      datenschutz: payload.datenschutz ? "Ja" : "Nein",
+      _subject: "Neue Anfrage über klimawerk.net",
+      _template: "table",
+      _url: location.origin + location.pathname,
+      _honey: "",
+    };
+    if (isEmail(payload.kontakt.trim())) dataToSend._replyto = payload.kontakt.trim();
+
     let sent = false;
+    let rejected = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await fetch("https://formsubmit.co/ajax/muekomuc@gmail.com", {
+      const res = await fetch("https://gforms.org/ajax/" + recipient, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          datenschutz: payload.datenschutz ? "Ja" : "Nein",
-          _subject: "Neue Anfrage über klimawerk.net",
-          _template: "table",
-        }),
+        referrerPolicy: "strict-origin-when-cross-origin",
+        body: JSON.stringify(dataToSend),
+        signal: controller.signal,
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        sent = data.success === true || data.success === "true";
-      }
+      const data = await res.json().catch(() => ({})) || {};
+      // Auch vor der einmaligen Aktivierung speichert GForms die Anfrage
+      // und stellt sie nach der Bestätigung zu. Deshalb kein Duplikat senden.
+      sent = (res.ok && (data.success === true || data.success === "true")) ||
+        (res.ok &&
+          (data.activation === true || data.activation === "true"));
+      if (!sent && res.status >= 400 && res.status < 500) rejected = true;
     } catch {}
+    finally {
+      clearTimeout(timer);
+    }
+
     if (!sent) {
-      status.textContent = "Ihre Anfrage konnte leider nicht gesendet werden. Bitte versuchen Sie es später erneut oder rufen Sie uns an: 0800 7627323.";
+      if (rejected) {
+        status.textContent = "Ihre Anfrage konnte leider nicht gesendet werden. Bitte versuchen Sie es später erneut oder rufen Sie uns an: 0800 7627323.";
+        return;
+      }
+      // Fallback: normales HTML-Formular, falls der AJAX-Versand nicht möglich ist.
+      const fallback = document.createElement("form");
+      fallback.method = "POST";
+      fallback.action = "https://gforms.org/" + recipient;
+      fallback.acceptCharset = "UTF-8";
+      fallback.enctype = "application/x-www-form-urlencoded";
+      fallback.hidden = true;
+      fallback.dataset.gformsFallback = "";
+      const fields = {
+        ...dataToSend,
+        _next: protocol + "//www.klimawerk.net/danke.html",
+        _captcha: "false",
+      };
+      for (const [key, value] of Object.entries(fields)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = key;
+        input.value = value == null ? "" : String(value);
+        fallback.appendChild(input);
+      }
+      document.body.appendChild(fallback);
+      status.textContent = "Ihre Anfrage wird gesendet …";
+      HTMLFormElement.prototype.submit.call(fallback);
+      redirecting = true;
       return;
     }
+
     const inquiry = {
       ...payload,
       id: "KW-" + Math.random().toString(36).slice(2, 7).toUpperCase(),
@@ -339,10 +389,24 @@ async function submitForm(event) {
   } catch {
     status.textContent = "Die Verbindung ist fehlgeschlagen. Bitte versuchen Sie es erneut.";
   } finally {
-    submitBtn.disabled = false;
-    submitBtn.textContent = "Unverbindlich anfragen";
+    if (!redirecting) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Unverbindlich anfragen";
+    }
   }
 }
+
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  const btn = $("#submit-anfrage");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "Unverbindlich anfragen";
+    const status = $("#form-status");
+    if (status && status.textContent === "Ihre Anfrage wird gesendet …") status.textContent = "";
+    document.querySelectorAll("form[data-gforms-fallback]").forEach((f) => f.remove());
+  }
+});
 
 function bindEvents() {
   document.addEventListener("click", (event) => {
