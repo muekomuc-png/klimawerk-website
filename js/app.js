@@ -295,7 +295,7 @@ async function submitForm(event) {
   let redirecting = false;
   try {
     // Versand per E-Mail über GForms. FormSubmit.co ist seit Ende Dezember 2026 nicht mehr erreichbar.
-    const recipient = "muekomuc@gmail.com";
+    const recipient = "kontakt@klimawerk.net";
     const isLive = ["www.klimawerk.net", "klimawerk.net"].includes(location.hostname);
     const protocol = isLive && location.protocol === "https:" ? "https:" : "http:";
     const dataToSend = {
